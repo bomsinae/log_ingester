@@ -1,74 +1,196 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="ko">
 
 <head>
   <meta charset="UTF-8">
-  <title>RayID & IP 검색</title>
+  <title>Firewall Events 검색</title>
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css">
   <script src="https://cdn.jsdelivr.net/npm/jquery@3.6.0/dist/jquery.min.js"></script>
 </head>
 
 <body class="p-4">
   <div class="container">
-    <h1 class="mb-4">RayID & IP 검색</h1>
+    <h1 class="mb-4">🔥 Firewall Events 검색 시스템</h1>
 
-    <form id="rayid-form" class="mb-3">
-      <div class="input-group">
-        <input type="text" id="rayid-input" class="form-control" placeholder="RayID 입력" required>
-        <button type="submit" class="btn btn-primary">RayID 검색</button>
+    <!-- RayID 검색 -->
+    <div class="card mb-3">
+      <div class="card-header">
+        <h5>RayID 검색</h5>
       </div>
-    </form>
-
-    <table id="result-table" class="table table-bordered table-striped d-none">
-      <thead class="table-light">
-        <tr>
-          <th>RayID</th>
-          <th>IP</th>
-          <th>Timestamp</th>
-        </tr>
-      </thead>
-      <tbody></tbody>
-    </table>
-
-    <form class="mb-3" method="get" action="/search_by_ip">
-      <div class="input-group">
-        <input type="text" name="ip" class="form-control" placeholder="정확한 IP 주소 입력" required>
-        <button class="btn btn-primary">IP 검색</button>
+      <div class="card-body">
+        <form id="rayid-form" class="mb-3">
+          <div class="input-group">
+            <input type="text" id="rayid-input" class="form-control" placeholder="RayID 입력" required>
+            <button type="submit" class="btn btn-primary">검색</button>
+          </div>
+        </form>
       </div>
-    </form>
+    </div>
 
-    <form class="mb-3" method="get" action="/search_by_ip_prefix">
-      <div class="input-group">
-        <input type="text" name="prefix" class="form-control" placeholder="IP 프리픽스 (예: 192.168.)" required>
-        <button class="btn btn-primary">IP 대역 검색</button>
-      </div>
-    </form>
-
-    <form class="mb-3" method="get" action="/search_by_date">
-      <div class="row g-2">
-        <div class="col-md-5">
-          <input type="datetime-local" name="start" class="form-control" required>
+    <!-- 검색 결과 영역 -->
+    <div id="result-container" class="d-none">
+      <div class="card mb-3">
+        <div class="card-header">
+          <h5>검색 결과 <span id="result-count" class="badge bg-secondary"></span></h5>
         </div>
-        <div class="col-md-5">
-          <input type="datetime-local" name="end" class="form-control" required>
-        </div>
-        <div class="col-md-2">
-          <button class="btn btn-success w-100">날짜 검색</button>
+        <div class="card-body">
+          <!-- 세로형 카드 레이아웃 -->
+          <div id="result-cards" class="row"></div>
+          
+          <!-- 기존 테이블 (선택적 표시) -->
+          <div id="table-view" class="d-none">
+            <div class="table-responsive">
+              <table id="result-table" class="table table-bordered table-striped table-sm">
+                <thead class="table-dark">
+                  <tr>
+                    <th style="min-width: 120px;">RayID</th>
+                    <th style="min-width: 130px;">시간</th>
+                    <th>Action</th>
+                    <th>Client IP</th>
+                    <th>국가</th>
+                    <th>ASN</th>
+                    <th>ASN 설명</th>
+                    <th>Host</th>
+                    <th>Method</th>
+                    <th style="min-width: 150px;">Path</th>
+                    <th style="min-width: 100px;">Query</th>
+                    <th style="min-width: 200px;">User Agent</th>
+                    <th>Referer Host</th>
+                    <th>Referer Path</th>
+                    <th>Referer Query</th>
+                    <th>Edge Status</th>
+                    <th>Origin Status</th>
+                    <th style="min-width: 120px;">Rule ID</th>
+                    <th style="min-width: 150px;">설명</th>
+                    <th>Source</th>
+                    <th>Kind</th>
+                    <th>Edge Colo</th>
+                  </tr>
+                </thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </div>
+          
+          <!-- 뷰 전환 버튼 -->
+          <div class="mt-3 text-end">
+            <div class="btn-group" role="group">
+              <button type="button" id="card-view-btn" class="btn btn-sm btn-primary">카드 뷰</button>
+              <button type="button" id="table-view-btn" class="btn btn-sm btn-outline-primary">테이블 뷰</button>
+            </div>
+          </div>
         </div>
       </div>
-    </form>
+    </div>
 
-    <form class="mb-5" method="get" action="/export_csv">
-      <div class="input-group">
-        <input type="text" name="rayid" class="form-control" placeholder="CSV로 저장할 RayID 입력" required>
-        <button class="btn btn-secondary">CSV 다운로드</button>
+    <!-- 기타 검색 옵션 -->
+    <div class="row">
+      <div class="col-md-6">
+        <div class="card mb-3">
+          <div class="card-header">
+            <h6>IP 주소 검색</h6>
+          </div>
+          <div class="card-body">
+            <form class="mb-2" method="get" action="/search_by_ip">
+              <div class="input-group input-group-sm">
+                <input type="text" name="ip" class="form-control" placeholder="정확한 IP 주소" required>
+                <button class="btn btn-outline-primary">검색</button>
+              </div>
+            </form>
+            <form method="get" action="/search_by_ip_prefix">
+              <div class="input-group input-group-sm">
+                <input type="text" name="prefix" class="form-control" placeholder="IP 대역 (예: 192.168.)" required>
+                <button class="btn btn-outline-primary">대역 검색</button>
+              </div>
+            </form>
+          </div>
+        </div>
       </div>
-    </form>
 
+      <div class="col-md-6">
+        <div class="card mb-3">
+          <div class="card-header">
+            <h6>액션별 검색</h6>
+          </div>
+          <div class="card-body">
+            <form class="mb-2" method="get" action="/search_by_action">
+              <div class="input-group input-group-sm">
+                <select name="action" class="form-select" required>
+                  <option value="">액션 선택</option>
+                  <option value="challenge">Challenge</option>
+                  <option value="managedchallenge">Managed Challenge</option>
+                  <option value="block">Block</option>
+                  <option value="skip">Skip</option>
+                  <option value="managedchallengebypassed">Managed Challenge Bypassed</option>
+                  <option value="challengebypassed">Challenge Bypassed</option>
+                  <option value="managedchallengenoninteractivesolved">Managed Challenge Non-Interactive Solved</option>
+                  <option value="jschallengebypassed">JS Challenge Bypassed</option>
+                  <option value="log">Log</option>
+                  <option value="challengesolved">Challenge Solved</option>
+                  <option value="managedchallengeinteractivesolved">Managed Challenge Interactive Solved</option>
+                  <option value="allow">Allow</option>
+                </select>
+                <button class="btn btn-outline-success">검색</button>
+              </div>
+            </form>
+            <form method="get" action="/search_by_country">
+              <div class="input-group input-group-sm">
+                <input type="text" name="country" class="form-control" placeholder="국가 코드 (예: kr, us)" required>
+                <button class="btn btn-outline-success">국가별 검색</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      </div>
+    </div>
+    <!-- 날짜 검색 -->
+    <div class="card mb-3">
+      <div class="card-header">
+        <h6>날짜 범위 검색</h6>
+      </div>
+      <div class="card-body">
+        <form method="get" action="/search_by_date">
+          <div class="row g-2">
+            <div class="col-md-5">
+              <input type="datetime-local" name="start" class="form-control form-control-sm" required>
+            </div>
+            <div class="col-md-5">
+              <input type="datetime-local" name="end" class="form-control form-control-sm" required>
+            </div>
+            <div class="col-md-2">
+              <button class="btn btn-success btn-sm w-100">날짜 검색</button>
+            </div>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- CSV 내보내기 -->
+    <div class="card mb-3">
+      <div class="card-header">
+        <h6>데이터 내보내기</h6>
+      </div>
+      <div class="card-body">
+        <form method="get" action="/export_csv">
+          <div class="input-group input-group-sm">
+            <input type="text" name="rayid" class="form-control" placeholder="CSV로 저장할 RayID 입력" required>
+            <button class="btn btn-secondary">📄 CSV 다운로드</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- 관리 도구 -->
     <div class="text-center">
-      <a class="btn btn-info" href="/stats">📊 통계 보기 (/stats)</a>
-      <a class="btn btn-danger" href="/cleanup_old" onclick="return confirm('30일 이상된 로그를 삭제하시겠습니까?')">🧹 30일 이상 로그
-        삭제</a>
+      <a class="btn btn-info btn-sm me-2" href="/stats">📊 통계 보기</a>
+      <a class="btn btn-warning btn-sm me-2" href="/cleanup_old?days=30" 
+         onclick="return confirm('30일 이상된 로그를 삭제하시겠습니까?')">
+         🧹 30일 이상 로그 삭제
+      </a>
+      <a class="btn btn-danger btn-sm" href="/cleanup_old?days=7" 
+         onclick="return confirm('7일 이상된 로그를 삭제하시겠습니까?')">
+         🗑️ 7일 이상 로그 삭제
+      </a>
     </div>
   </div>
 
@@ -81,18 +203,288 @@
 
         $.get(`/search?rayid=${rayid}`, function (data) {
           const tbody = $('#result-table tbody');
+          const cardContainer = $('#result-cards');
+          const container = $('#result-container');
+          const countBadge = $('#result-count');
+          
           tbody.empty();
+          cardContainer.empty();
+          
           if (data.results && data.results.length > 0) {
-            data.results.forEach(row => {
-              tbody.append(`<tr><td>${row.ray_id}</td><td>${row.ip}</td><td>${row.ts}</td></tr>`);
+            countBadge.text(`${data.count}건`);
+            
+            data.results.forEach((row, index) => {
+              // 새로운 firewall_events 테이블 형식인지 확인
+              if (row.action) {
+                // 카드 뷰 생성
+                const cardHtml = createEventCard(row, index);
+                cardContainer.append(cardHtml);
+                
+                // 테이블 뷰 생성 (기존 코드 유지)
+                tbody.append(`
+                  <tr>
+                    <td class="text-break" style="max-width: 120px; font-family: monospace; font-size: 0.8em;">${row.ray_id || ''}</td>
+                    <td style="font-size: 0.8em;">${row.datetime ? row.datetime.replace('T', ' ').replace('Z', '') : ''}</td>
+                    <td><span class="badge ${getActionBadgeClass(row.action)}">${row.action || ''}</span></td>
+                    <td style="font-family: monospace; font-size: 0.8em;">${row.client_ip || ''}</td>
+                    <td><span class="badge bg-primary">${(row.client_country || '').toUpperCase()}</span></td>
+                    <td style="font-size: 0.8em;">${row.client_asn || ''}</td>
+                    <td class="text-break" style="max-width: 120px; font-size: 0.8em;">${row.client_asn_description || ''}</td>
+                    <td class="text-break" style="max-width: 150px; font-size: 0.8em;">${row.client_request_host || ''}</td>
+                    <td><span class="badge bg-info text-dark">${row.client_request_method || ''}</span></td>
+                    <td class="text-break" style="max-width: 150px; font-size: 0.8em;">${row.client_request_path || ''}</td>
+                    <td class="text-break" style="max-width: 100px; font-size: 0.8em;">${row.client_request_query ? decodeURIComponent(row.client_request_query).substring(0, 50) + (row.client_request_query.length > 50 ? '...' : '') : ''}</td>
+                    <td class="text-break" style="max-width: 300px; font-size: 0.8em;" title="${row.client_request_user_agent || ''}">${row.client_request_user_agent || ''}</td>
+                    <td class="text-break" style="max-width: 120px; font-size: 0.8em;">${row.client_referer_host || ''}</td>
+                    <td class="text-break" style="max-width: 100px; font-size: 0.8em;">${row.client_referer_path || ''}</td>
+                    <td class="text-break" style="max-width: 100px; font-size: 0.8em;">${row.client_referer_query || ''}</td>
+                    <td><span class="badge ${getStatusBadgeClass(row.edge_response_status)}">${row.edge_response_status || ''}</span></td>
+                    <td><span class="badge ${getStatusBadgeClass(row.origin_response_status)}">${row.origin_response_status || ''}</span></td>
+                    <td class="text-break" style="max-width: 120px; font-family: monospace; font-size: 0.8em;">${row.rule_id || ''}</td>
+                    <td class="text-break" style="max-width: 150px; font-size: 0.8em;" title="${row.description || ''}">${row.description ? row.description.substring(0, 50) + (row.description.length > 50 ? '...' : '') : ''}</td>
+                    <td><span class="badge bg-secondary">${row.source || ''}</span></td>
+                    <td><span class="badge bg-dark">${row.kind || ''}</span></td>
+                    <td><span class="badge bg-success">${row.edge_colo_code || ''}</span></td>
+                  </tr>
+                `);
+              } else {
+                // 기존 테이블 형식 (하위 호환성)
+                const legacyCardHtml = `
+                  <div class="col-12 mb-3">
+                    <div class="card border-warning">
+                      <div class="card-body">
+                        <h6 class="card-title text-warning">기존 형식 데이터</h6>
+                        <p class="card-text">
+                          <strong>RayID:</strong> ${row.ray_id}<br>
+                          <strong>IP:</strong> ${row.ip}<br>
+                          <strong>시간:</strong> ${row.ts}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                `;
+                cardContainer.append(legacyCardHtml);
+                
+                tbody.append(`
+                  <tr>
+                    <td colspan="22" class="text-center text-muted">
+                      기존 형식: RayID: ${row.ray_id}, IP: ${row.ip}, 시간: ${row.ts}
+                    </td>
+                  </tr>
+                `);
+              }
             });
-            $('#result-table').removeClass('d-none');
+            
+            container.removeClass('d-none');
+            // 기본적으로 카드 뷰 표시
+            showCardView();
           } else {
-            tbody.append('<tr><td colspan="3">검색 결과 없음</td></tr>');
-            $('#result-table').removeClass('d-none');
+            countBadge.text('0건');
+            cardContainer.append(`
+              <div class="col-12">
+                <div class="alert alert-info text-center">
+                  <i class="bi bi-search"></i> 검색 결과가 없습니다.
+                </div>
+              </div>
+            `);
+            tbody.append('<tr><td colspan="22" class="text-center text-muted">검색 결과 없음</td></tr>');
+            container.removeClass('d-none');
+            showCardView();
           }
+        }).fail(function() {
+          alert('검색 중 오류가 발생했습니다.');
         });
       });
+      
+      // 뷰 전환 버튼 이벤트
+      $('#card-view-btn').on('click', function() {
+        showCardView();
+      });
+      
+      $('#table-view-btn').on('click', function() {
+        showTableView();
+      });
+      
+      function createEventCard(row, index) {
+        const datetime = row.datetime ? row.datetime.replace('T', ' ').replace('Z', '') : '';
+        const userAgent = row.client_request_user_agent || '';
+        
+        return `
+          <div class="col-lg-12 col-xl-12 mb-12">
+            <div class="card h-100 border-start border-4 border-${getActionColor(row.action)}">
+              <div class="card-header bg-light d-flex justify-content-between align-items-center">
+                <h6 class="mb-0">
+                  <span class="badge ${getActionBadgeClass(row.action)} me-2">${row.action || ''}</span>
+                  <small class="text-muted">#${index + 1}</small>
+                </h6>
+                <small class="text-muted">${datetime}</small>
+              </div>
+              <div class="card-body">
+                <!-- 기본 정보 -->
+                <div class="row mb-3">
+                  <div class="col-12">
+                    <strong>🆔 RayID:</strong>
+                    <code class="text-primary">${row.ray_id || ''}</code>
+                  </div>
+                </div>
+                
+                <!-- 클라이언트 정보 -->
+                <div class="row mb-3">
+                  <div class="col-6">
+                    <strong>🌐 Client IP:</strong><br>
+                    <code>${row.client_ip || ''}</code>
+                  </div>
+                  <div class="col-6">
+                    <strong>🌍 국가:</strong><br>
+                    <span class="badge bg-primary">${(row.client_country || '').toUpperCase()}</span>
+                  </div>
+                </div>
+                
+                <!-- ASN 정보 -->
+                ${row.client_asn ? `
+                <div class="row mb-3">
+                  <div class="col-12">
+                    <strong>🏢 ASN:</strong> ${row.client_asn}<br>
+                    <small class="text-muted">${row.client_asn_description || ''}</small>
+                  </div>
+                </div>
+                ` : ''}
+                
+                <!-- 요청 정보 -->
+                <div class="row mb-3">
+                  <div class="col-6">
+                    <strong>🎯 Host:</strong><br>
+                    <small class="text-break">${row.client_request_host || ''}</small>
+                  </div>
+                  <div class="col-6">
+                    <strong>📋 Method:</strong><br>
+                    <span class="badge bg-info text-dark">${row.client_request_method || ''}</span>
+                  </div>
+                </div>
+                
+                <!-- 경로 정보 -->
+                <div class="row mb-3">
+                  <div class="col-12">
+                    <strong>📂 Path:</strong><br>
+                    <small class="text-break text-muted">${row.client_request_path || ''}</small>
+                    ${row.client_request_query ? `<br><strong>❓ Query:</strong><br><small class="text-muted text-break">${decodeURIComponent(row.client_request_query).substring(0, 100)}${row.client_request_query.length > 100 ? '...' : ''}</small>` : ''}
+                  </div>
+                </div>
+                
+                <!-- User Agent -->
+                ${userAgent ? `
+                <div class="row mb-3">
+                  <div class="col-12">
+                    <strong>🤖 User Agent:</strong><br>
+                    <small class="text-muted text-break" title="${userAgent}" style="word-break: break-all;">${userAgent}</small>
+                  </div>
+                </div>
+                ` : ''}
+                
+                <!-- Referer 정보 -->
+                ${row.client_referer_host ? `
+                <div class="row mb-3">
+                  <div class="col-12">
+                    <strong>🔗 Referer:</strong><br>
+                    <small class="text-muted text-break">${row.client_referer_host}${row.client_referer_path || ''}</small>
+                  </div>
+                </div>
+                ` : ''}
+                
+                <!-- 상태 코드 -->
+                <div class="row mb-3">
+                  <div class="col-6">
+                    <strong>📊 Edge Status:</strong><br>
+                    <span class="badge ${getStatusBadgeClass(row.edge_response_status)}">${row.edge_response_status || 'N/A'}</span>
+                  </div>
+                  <div class="col-6">
+                    <strong>🏠 Origin Status:</strong><br>
+                    <span class="badge ${getStatusBadgeClass(row.origin_response_status)}">${row.origin_response_status || 'N/A'}</span>
+                  </div>
+                </div>
+                
+                <!-- 룰 정보 -->
+                ${row.rule_id ? `
+                <div class="row mb-3">
+                  <div class="col-12">
+                    <strong>🔧 Rule ID:</strong><br>
+                    <code class="text-secondary">${row.rule_id}</code>
+                    ${row.description ? `<br><small class="text-muted">${row.description}</small>` : ''}
+                  </div>
+                </div>
+                ` : ''}
+                
+              </div>
+              <div class="card-footer bg-light">
+                <div class="d-flex justify-content-between align-items-center">
+                  <div>
+                    <span class="badge bg-secondary me-1">${row.source || ''}</span>
+                    <span class="badge bg-dark me-1">${row.kind || ''}</span>
+                  </div>
+                  <span class="badge bg-success">${row.edge_colo_code || ''}</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        `;
+      }
+      
+      function showCardView() {
+        $('#result-cards').removeClass('d-none');
+        $('#table-view').addClass('d-none');
+        $('#card-view-btn').removeClass('btn-outline-primary').addClass('btn-primary');
+        $('#table-view-btn').removeClass('btn-primary').addClass('btn-outline-primary');
+      }
+      
+      function showTableView() {
+        $('#result-cards').addClass('d-none');
+        $('#table-view').removeClass('d-none');
+        $('#card-view-btn').removeClass('btn-primary').addClass('btn-outline-primary');
+        $('#table-view-btn').removeClass('btn-outline-primary').addClass('btn-primary');
+      }
+      
+      function getActionColor(action) {
+        switch(action?.toLowerCase()) {
+          case 'block': return 'danger';
+          case 'challenge': case 'managedchallenge': return 'warning';
+          case 'allow': case 'challengebypassed': case 'managedchallengebypassed': return 'success';
+          case 'skip': return 'secondary';
+          case 'log': return 'info';
+          default: return 'light';
+        }
+      }
+      
+      function getActionBadgeClass(action) {
+        switch(action?.toLowerCase()) {
+          case 'block': return 'bg-danger';
+          case 'challenge': return 'bg-warning text-dark';
+          case 'managedchallenge': return 'bg-warning text-dark';
+          case 'allow': return 'bg-success';
+          case 'skip': return 'bg-secondary';
+          case 'log': return 'bg-info';
+          case 'challengebypassed': return 'bg-success';
+          case 'managedchallengebypassed': return 'bg-success';
+          case 'challengesolved': return 'bg-primary';
+          case 'managedchallengeinteractivesolved': return 'bg-primary';
+          case 'managedchallengenoninteractivesolved': return 'bg-primary';
+          case 'jschallengebypassed': return 'bg-success';
+          default: return 'bg-light text-dark';
+        }
+      }
+      
+      function getStatusBadgeClass(status) {
+        if (!status) return 'bg-light text-dark';
+        const code = parseInt(status);
+        if (code >= 200 && code < 300) return 'bg-success';
+        if (code >= 300 && code < 400) return 'bg-info';
+        if (code >= 400 && code < 500) return 'bg-warning text-dark';
+        if (code >= 500) return 'bg-danger';
+        return 'bg-light text-dark';
+      }
+      
+      // 전역 함수로 등록
+      window.getActionBadgeClass = getActionBadgeClass;
+      window.getStatusBadgeClass = getStatusBadgeClass;
     });
   </script>
 </body>

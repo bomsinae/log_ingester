@@ -1,6 +1,13 @@
 # config.py
-R2_ACCESS_KEY = '4da4d4be97c52b686767dc581f282d65'
-R2_SECRET_KEY = '0ee021af1ffde7657ced7274fd3ffb161b148503e1d473373497028875a5a85c'
-R2_ENDPOINT = 'https://71a083488c234c360379ba9aa3813092.r2.cloudflarestorage.com'
-R2_BUCKET = 'gmarket-logpush-test'
-R2_PREFIX = 'logs/'  # 경로: logs/2025-06-10/01/log-*.gz
+import os
+
+# R2 설정 - 환경변수에서 읽어오기 (보안 강화)
+R2_ACCESS_KEY = os.getenv('R2_ACCESS_KEY')
+R2_SECRET_KEY = os.getenv('R2_SECRET_KEY')
+R2_ENDPOINT = os.getenv(
+    'R2_ENDPOINT', 'https://f93c3cd804de9e26071e643f2fd57e74.r2.cloudflarestorage.com')
+R2_BUCKET = os.getenv('R2_BUCKET', 'logpush-gmarket')
+R2_PREFIX = os.getenv('R2_PREFIX', '')  # 경로: logs/2025-06-10/01/log-*.gz
+
+# 데이터베이스 경로 통일 (logs.db로 통일)
+LOG_DB_PATH = os.getenv('LOG_DB_PATH', 'logs.db')

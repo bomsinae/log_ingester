@@ -74,12 +74,20 @@ con.commit()
 
 # R2 연결
 try:
+    # 환경변수 확인
+    if not R2_ACCESS_KEY or not R2_SECRET_KEY:
+        raise ValueError("R2_ACCESS_KEY 또는 R2_SECRET_KEY가 설정되지 않았습니다.")
+
     s3 = boto3.client(
         's3',
         endpoint_url=R2_ENDPOINT,
         aws_access_key_id=R2_ACCESS_KEY,
-        aws_secret_access_key=R2_SECRET_KEY
+        aws_secret_access_key=R2_SECRET_KEY,
+        region_name='auto'  # Cloudflare R2에서 권장
     )
+
+    # 연결 테스트
+    s3.list_buckets()
     logger.info("R2 연결 성공")
 except Exception as e:
     logger.error(f"R2 연결 실패: {e}")
@@ -278,6 +286,61 @@ def process_log_file(key):
         mark_processed(key)
 
 
+def cleanup_old_data(days=7):
+    """오래된 데이터 삭제"""
+    try:
+        logger.info(f"{days}일 이전 데이터 정리 시작")
+
+        # 기준 날짜 계산 (UTC)
+        cutoff_date = datetime.now(UTC) - timedelta(days=days)
+        cutoff_str = cutoff_date.strftime('%Y-%m-%dT%H:%M:%SZ')
+
+        # firewall_events 테이블에서 오래된 데이터 삭제
+        cur.execute(
+            "DELETE FROM firewall_events WHERE datetime < ?",
+            (cutoff_str,)
+        )
+        deleted_firewall = cur.rowcount
+
+        # processed_files 테이블 구조 확인
+        cur.execute("PRAGMA table_info(processed_files)")
+        columns = [row[1] for row in cur.fetchall()]
+
+        deleted_processed = 0
+        if 'processed_at' in columns:
+            # processed_at 컬럼이 있는 경우
+            cur.execute(
+                "DELETE FROM processed_files WHERE processed_at < datetime('now', '-{} days')".format(
+                    days)
+            )
+            deleted_processed = cur.rowcount
+        else:
+            # processed_at 컬럼이 없는 경우, 7일보다 오래된 키를 추정하여 삭제
+            # 파일명의 타임스탬프를 기준으로 삭제 (예: 20250902T000856Z 형식)
+            cutoff_timestamp = cutoff_date.strftime('%Y%m%dT%H%M%SZ')
+            cur.execute(
+                "DELETE FROM processed_files WHERE key < ?",
+                (cutoff_timestamp,)
+            )
+            deleted_processed = cur.rowcount
+
+        con.commit()
+
+        logger.info(
+            f"데이터 정리 완료: firewall_events {deleted_firewall}건, processed_files {deleted_processed}건 삭제")
+
+        return {
+            "deleted_firewall_events": deleted_firewall,
+            "deleted_processed_files": deleted_processed,
+            "total_deleted": deleted_firewall + deleted_processed
+        }
+
+    except Exception as e:
+        logger.error(f"데이터 정리 실패: {e}")
+        con.rollback()
+        raise
+
+
 def run():
     """메인 실행 함수"""
     try:
@@ -294,6 +357,14 @@ def run():
                     continue
 
         logger.info(f"로그 수집 완료. 처리된 파일: {processed_count}개")
+
+        # 7일 이전 데이터 자동 정리
+        try:
+            cleanup_result = cleanup_old_data(days=7)
+            logger.info(f"자동 정리 완료: 총 {cleanup_result['total_deleted']}건 삭제")
+        except Exception as e:
+            logger.error(f"자동 정리 실패: {e}")
+            # 정리 실패해도 메인 프로세스는 계속 진행
 
     except Exception as e:
         logger.error(f"로그 수집 중 오류 발생: {e}")

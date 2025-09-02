@@ -1,5 +1,9 @@
 # config.py
 import os
+from dotenv import load_dotenv
+
+# .env 파일 로드
+load_dotenv()
 
 # R2 설정 - 환경변수에서 읽어오기 (보안 강화)
 R2_ACCESS_KEY = os.getenv('R2_ACCESS_KEY')

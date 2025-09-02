@@ -160,10 +160,16 @@ def is_gzip(data):
 def extract_firewall_data(log_entry):
     """로그 엔트리에서 필요한 데이터 추출"""
     try:
+        action = log_entry.get('Action', '')
+
+        # skip과 log action은 제외
+        if action.lower() in ['skip', 'log']:
+            return None
+
         return {
             'ray_id': log_entry.get('RayID', ''),
             'datetime': log_entry.get('Datetime', ''),
-            'action': log_entry.get('Action', ''),
+            'action': action,
             'client_ip': log_entry.get('ClientIP', ''),
             'client_country': log_entry.get('ClientCountry', ''),
             'client_asn': log_entry.get('ClientASN'),
@@ -206,6 +212,7 @@ def process_log_file(key):
 
         firewall_entries = []
         line_count = 0
+        filtered_count = 0  # 필터링된 건수 추적
 
         for line in stream:
             try:
@@ -225,6 +232,11 @@ def process_log_file(key):
 
                 # Firewall Events 데이터 추출
                 firewall_data = extract_firewall_data(data)
+                if firewall_data is None:
+                    # skip 또는 log action으로 필터링된 경우
+                    filtered_count += 1
+                    continue
+
                 if firewall_data and firewall_data['ray_id']:
                     firewall_entries.append((
                         firewall_data['ray_id'],
@@ -275,7 +287,7 @@ def process_log_file(key):
 
         con.commit()
         logger.info(
-            f"파일 처리 완료: {key}, 총 {line_count}라인, {len(firewall_entries)}건 저장")
+            f"파일 처리 완료: {key}, 총 {line_count}라인, {len(firewall_entries)}건 저장, {filtered_count}건 필터링됨 (skip/log 제외)")
 
     except Exception as e:
         logger.error(f"파일 처리 실패: {key}, 오류: {e}")

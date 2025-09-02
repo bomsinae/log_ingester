@@ -78,13 +78,10 @@ async def search_by_ip(ip: str):
         con = get_db_connection()
         cur = con.cursor()
 
+        # 최적화: 필수 컬럼만 선택하고 LIMIT 적용
         cur.execute("""
-            SELECT ray_id, datetime, action, client_ip, client_country, client_asn,
-                   client_asn_description, client_request_host, client_request_method,
-                   client_request_path, client_request_query, client_request_user_agent,
-                   client_referer_host, client_referer_path, client_referer_query,
-                   edge_response_status, origin_response_status, rule_id, description,
-                   source, kind, edge_colo_code
+            SELECT ray_id, datetime, action, client_ip, client_country, 
+                   client_request_host, edge_response_status, rule_id, description
             FROM firewall_events 
             WHERE client_ip = ?
             ORDER BY datetime DESC
@@ -106,16 +103,12 @@ async def search_by_ip_prefix(prefix: str):
         con = get_db_connection()
         cur = con.cursor()
         cur.execute("""
-            SELECT ray_id, datetime, action, client_ip, client_country, client_asn,
-                   client_asn_description, client_request_host, client_request_method,
-                   client_request_path, client_request_query, client_request_user_agent,
-                   client_referer_host, client_referer_path, client_referer_query,
-                   edge_response_status, origin_response_status, rule_id, description,
-                   source, kind, edge_colo_code
+            SELECT ray_id, datetime, action, client_ip, client_country, 
+                   client_request_host, edge_response_status, rule_id, description
             FROM firewall_events 
             WHERE client_ip LIKE ?
             ORDER BY datetime DESC
-            LIMIT 100
+            LIMIT 50
         """, (prefix + '%',))
 
         rows = cur.fetchall()
@@ -127,18 +120,15 @@ async def search_by_ip_prefix(prefix: str):
 
 
 @app.get("/search_by_action")
-async def search_by_action(action: str, limit: int = Query(100, ge=1, le=1000)):
+async def search_by_action(action: str, limit: int = Query(50, ge=1, le=500)):
     """Action으로 검색 (challenge, block, allow, skip 등)"""
     try:
         con = get_db_connection()
         cur = con.cursor()
+        # 최적화: 필수 컬럼만 선택하고 기본 LIMIT 감소
         cur.execute("""
-            SELECT ray_id, datetime, action, client_ip, client_country, client_asn,
-                   client_asn_description, client_request_host, client_request_method,
-                   client_request_path, client_request_query, client_request_user_agent,
-                   client_referer_host, client_referer_path, client_referer_query,
-                   edge_response_status, origin_response_status, rule_id, description,
-                   source, kind, edge_colo_code
+            SELECT ray_id, datetime, action, client_ip, client_country,
+                   client_request_host, edge_response_status, rule_id, description
             FROM firewall_events 
             WHERE action = ?
             ORDER BY datetime DESC
@@ -154,18 +144,15 @@ async def search_by_action(action: str, limit: int = Query(100, ge=1, le=1000)):
 
 
 @app.get("/search_by_country")
-async def search_by_country(country: str, limit: int = Query(100, ge=1, le=1000)):
+async def search_by_country(country: str, limit: int = Query(50, ge=1, le=500)):
     """국가 코드로 검색"""
     try:
         con = get_db_connection()
         cur = con.cursor()
+        # 최적화: 필수 컬럼만 선택하고 기본 LIMIT 감소
         cur.execute("""
-            SELECT ray_id, datetime, action, client_ip, client_country, client_asn,
-                   client_asn_description, client_request_host, client_request_method,
-                   client_request_path, client_request_query, client_request_user_agent,
-                   client_referer_host, client_referer_path, client_referer_query,
-                   edge_response_status, origin_response_status, rule_id, description,
-                   source, kind, edge_colo_code
+            SELECT ray_id, datetime, action, client_ip, client_country,
+                   client_request_host, edge_response_status, rule_id, description
             FROM firewall_events 
             WHERE client_country = ?
             ORDER BY datetime DESC
@@ -181,7 +168,7 @@ async def search_by_country(country: str, limit: int = Query(100, ge=1, le=1000)
 
 
 @app.get("/search_by_date")
-async def search_by_date(start: str, end: str, limit: int = Query(1000, ge=1, le=5000)):
+async def search_by_date(start: str, end: str, limit: int = Query(100, ge=1, le=1000)):
     """날짜 범위로 검색"""
     try:
         # ISO 8601 형식으로 변환
@@ -190,13 +177,10 @@ async def search_by_date(start: str, end: str, limit: int = Query(1000, ge=1, le
 
         con = get_db_connection()
         cur = con.cursor()
+        # 최적화: 필수 컬럼만 선택하고 기본 LIMIT 크게 감소
         cur.execute("""
-            SELECT ray_id, datetime, action, client_ip, client_country, client_asn,
-                   client_asn_description, client_request_host, client_request_method,
-                   client_request_path, client_request_query, client_request_user_agent,
-                   client_referer_host, client_referer_path, client_referer_query,
-                   edge_response_status, origin_response_status, rule_id, description,
-                   source, kind, edge_colo_code
+            SELECT ray_id, datetime, action, client_ip, client_country,
+                   client_request_host, edge_response_status, rule_id, description
             FROM firewall_events
             WHERE datetime BETWEEN ? AND ?
             ORDER BY datetime DESC

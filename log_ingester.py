@@ -51,18 +51,10 @@ CREATE TABLE IF NOT EXISTS firewall_events (
 )
 """)
 
-# 인덱스 생성 (성능 최적화)
+# 인덱스 생성 (필수 인덱스만)
 cur.execute("CREATE INDEX IF NOT EXISTS idx_ray_id ON firewall_events(ray_id)")
 cur.execute(
     "CREATE INDEX IF NOT EXISTS idx_client_ip ON firewall_events(client_ip)")
-cur.execute(
-    "CREATE INDEX IF NOT EXISTS idx_datetime ON firewall_events(datetime)")
-cur.execute("CREATE INDEX IF NOT EXISTS idx_action ON firewall_events(action)")
-cur.execute(
-    "CREATE INDEX IF NOT EXISTS idx_client_country ON firewall_events(client_country)")
-cur.execute("CREATE INDEX IF NOT EXISTS idx_rule_id ON firewall_events(rule_id)")
-cur.execute(
-    "CREATE INDEX IF NOT EXISTS idx_client_request_host ON firewall_events(client_request_host)")
 
 cur.execute("""
 CREATE TABLE IF NOT EXISTS processed_files (

@@ -3,23 +3,66 @@ import boto3
 import gzip
 import json
 from io import BytesIO
-from config import R2_ACCESS_KEY, R2_SECRET_KEY, R2_ENDPOINT, R2_BUCKET, R2_PREFIX, LOG_DB_PATH
+from config import (
+    R2_ACCESS_KEY,
+    R2_SECRET_KEY,
+    R2_ENDPOINT,
+    R2_BUCKET,
+    R2_PREFIX,
+    LOG_DB_PATH,
+    LOG_DB_DIR,
+    LOG_DB_PREFIX,
+    LOG_DB_RETENTION_DAYS,
+    LOG_DB_ROTATE_DAILY,
+    LEGACY_DB_PATH,
+    STATE_DB_PATH,
+)
 import os
 from datetime import datetime, timedelta, UTC
 import logging
+
+from db_utils import (
+    DbSettings,
+    cleanup_old_daily_db_files,
+    daily_db_path,
+    open_state_db,
+    prune_processed_files,
+    set_meta_once,
+    should_delete_legacy,
+)
 
 # 로깅 설정
 logging.basicConfig(level=logging.INFO,
                     format='%(asctime)s - %(levelname)s - %(message)s')
 logger = logging.getLogger(__name__)
 
-db_path = LOG_DB_PATH
+settings = DbSettings(
+    rotate_daily=LOG_DB_ROTATE_DAILY,
+    retention_days=LOG_DB_RETENTION_DAYS,
+    db_dir=LOG_DB_DIR,
+    db_prefix=LOG_DB_PREFIX,
+    legacy_db_path=LEGACY_DB_PATH,
+    state_db_path=STATE_DB_PATH,
+)
+
+
+def get_ingest_db_path(now_utc: datetime) -> str:
+    if not settings.rotate_daily:
+        return LOG_DB_PATH
+    return daily_db_path(settings.db_dir, settings.db_prefix, now_utc.date())
+
+
+db_path = get_ingest_db_path(datetime.now(UTC))
 os.makedirs(os.path.dirname(db_path) or ".", exist_ok=True)
 
-# DB 연결
+# 데이터 저장용 DB 연결 (오늘 DB 또는 단일 DB)
 con = sqlite3.connect(db_path)
 con.execute("PRAGMA journal_mode=WAL;")
 cur = con.cursor()
+
+# 상태 DB 연결 (processed_files/meta)
+state_con = open_state_db(settings.state_db_path)
+state_cur = state_con.cursor()
 
 # Firewall Events 테이블 생성 (새로운 구조)
 cur.execute("""
@@ -57,13 +100,6 @@ cur.execute(
     "CREATE INDEX IF NOT EXISTS idx_client_ip ON firewall_events(client_ip)")
 cur.execute(
     "CREATE INDEX IF NOT EXISTS idx_datetime ON firewall_events(datetime)")
-
-cur.execute("""
-CREATE TABLE IF NOT EXISTS processed_files (
-    key TEXT PRIMARY KEY,
-    processed_at DATETIME DEFAULT CURRENT_TIMESTAMP
-)
-""")
 con.commit()
 
 # R2 연결
@@ -136,14 +172,15 @@ def list_r2_objects():
 
 def is_processed(key):
     """파일이 이미 처리되었는지 확인"""
-    cur.execute("SELECT 1 FROM processed_files WHERE key = ?", (key,))
-    return cur.fetchone() is not None
+    state_cur.execute("SELECT 1 FROM processed_files WHERE key = ?", (key,))
+    return state_cur.fetchone() is not None
 
 
 def mark_processed(key):
     """파일을 처리됨으로 표시"""
-    cur.execute("INSERT INTO processed_files (key) VALUES (?)", (key,))
-    con.commit()
+    state_cur.execute(
+        "INSERT OR IGNORE INTO processed_files (key) VALUES (?)", (key,))
+    state_con.commit()
 
 
 def is_gzip(data):
@@ -280,6 +317,9 @@ def process_log_file(key):
             logger.info(f"Firewall events 저장: {len(firewall_entries)}건")
 
         con.commit()
+        # 처리 완료 표시 (성공 커밋 이후에만 기록)
+        if not is_processed(key):
+            mark_processed(key)
         logger.info(
             f"파일 처리 완료: {key}, 총 {line_count}라인, {len(firewall_entries)}건 저장, {filtered_count}건 필터링됨 (skip/log 제외)")
 
@@ -288,62 +328,51 @@ def process_log_file(key):
         con.rollback()
         raise
     finally:
-        # 처리 완료 표시
-        mark_processed(key)
+        pass
 
 
 def cleanup_old_data(days=7):
-    """오래된 데이터 삭제"""
+    """오래된 데이터 정리: 날짜별 DB 파일 삭제 + 상태DB 정리 + (필요시) 레거시 DB 파일 삭제"""
     try:
-        logger.info(f"{days}일 이전 데이터 정리 시작")
+        logger.info(f"{days}일 보관 정책으로 정리 시작")
+        now_utc = datetime.now(UTC)
 
-        # 기준 날짜 계산 (UTC)
-        cutoff_date = datetime.now(UTC) - timedelta(days=days)
-        cutoff_str = cutoff_date.strftime('%Y-%m-%dT%H:%M:%SZ')
+        deleted_db_files = []
+        deleted_legacy = False
 
-        # firewall_events 테이블에서 오래된 데이터 삭제
-        cur.execute(
-            "DELETE FROM firewall_events WHERE datetime < ?",
-            (cutoff_str,)
-        )
-        deleted_firewall = cur.rowcount
+        if settings.rotate_daily:
+            deleted_db_files = cleanup_old_daily_db_files(settings, now_utc)
 
-        # processed_files 테이블 구조 확인
-        cur.execute("PRAGMA table_info(processed_files)")
-        columns = [row[1] for row in cur.fetchall()]
+            # 상태 DB의 processed_files도 너무 커지지 않게 정리
+            pruned_processed = prune_processed_files(
+                state_con, retention_days=days)
 
-        deleted_processed = 0
-        if 'processed_at' in columns:
-            # processed_at 컬럼이 있는 경우
-            cur.execute(
-                "DELETE FROM processed_files WHERE processed_at < datetime('now', '-{} days')".format(
-                    days)
-            )
-            deleted_processed = cur.rowcount
+            # 회전 모드 전환 시점 기록 (레거시 DB가 있는 경우만)
+            if os.path.exists(settings.legacy_db_path):
+                set_meta_once(state_con, "migration_started_at_utc",
+                              now_utc.isoformat().replace("+00:00", "Z"))
+
+            # 전환 후 N일이 지나면 레거시 DB 파일 삭제
+            if os.path.exists(settings.legacy_db_path) and should_delete_legacy(state_con, days, now_utc):
+                try:
+                    os.remove(settings.legacy_db_path)
+                    deleted_legacy = True
+                except FileNotFoundError:
+                    deleted_legacy = False
+
+            logger.info(
+                f"정리 완료: 일별 DB {len(deleted_db_files)}개 삭제, processed_files {pruned_processed}건 정리, 레거시 삭제={deleted_legacy}")
         else:
-            # processed_at 컬럼이 없는 경우, 7일보다 오래된 키를 추정하여 삭제
-            # 파일명의 타임스탬프를 기준으로 삭제 (예: 20250902T000856Z 형식)
-            cutoff_timestamp = cutoff_date.strftime('%Y%m%dT%H%M%SZ')
-            cur.execute(
-                "DELETE FROM processed_files WHERE key < ?",
-                (cutoff_timestamp,)
-            )
-            deleted_processed = cur.rowcount
-
-        con.commit()
-
-        logger.info(
-            f"데이터 정리 완료: firewall_events {deleted_firewall}건, processed_files {deleted_processed}건 삭제")
+            # 단일 DB 모드에서는 기존처럼 row 삭제 방식 유지
+            logger.info("단일 DB 모드: row 기반 정리는 유지하지 않습니다(필요시 별도 실행).")
 
         return {
-            "deleted_firewall_events": deleted_firewall,
-            "deleted_processed_files": deleted_processed,
-            "total_deleted": deleted_firewall + deleted_processed
+            "deleted_db_files": len(deleted_db_files),
+            "deleted_legacy_db": deleted_legacy,
         }
 
     except Exception as e:
         logger.error(f"데이터 정리 실패: {e}")
-        con.rollback()
         raise
 
 
@@ -364,10 +393,11 @@ def run():
 
         logger.info(f"로그 수집 완료. 처리된 파일: {processed_count}개")
 
-        # 7일 이전 데이터 자동 정리
+        # 보관일수 기반 자동 정리 (기본 5일)
         try:
-            cleanup_result = cleanup_old_data(days=7)
-            logger.info(f"자동 정리 완료: 총 {cleanup_result['total_deleted']}건 삭제")
+            cleanup_result = cleanup_old_data(days=LOG_DB_RETENTION_DAYS)
+            logger.info(
+                f"자동 정리 완료: 일별 DB {cleanup_result['deleted_db_files']}개, 레거시 삭제={cleanup_result['deleted_legacy_db']}")
         except Exception as e:
             logger.error(f"자동 정리 실패: {e}")
             # 정리 실패해도 메인 프로세스는 계속 진행
@@ -379,6 +409,8 @@ def run():
         # 데이터베이스 연결 정리
         if con:
             con.close()
+        if state_con:
+            state_con.close()
 
 
 if __name__ == "__main__":

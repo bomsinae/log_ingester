@@ -117,7 +117,24 @@ def _open_attached_connection(include_legacy: bool = True) -> tuple[sqlite3.Conn
         if include_legacy and settings.rotate_daily and os.path.exists(settings.legacy_db_path):
             con.execute("ATTACH DATABASE ? AS legacy",
                         (settings.legacy_db_path,))
-            aliases.append("legacy")
+
+            legacy_table_exists = con.execute(
+                """
+                SELECT 1
+                FROM legacy.sqlite_master
+                WHERE type = 'table' AND name = 'firewall_events'
+                LIMIT 1
+                """
+            ).fetchone() is not None
+
+            if legacy_table_exists:
+                aliases.append("legacy")
+            else:
+                logger.warning(
+                    "legacy DB에 firewall_events 테이블이 없어 조회 대상에서 제외합니다: %s",
+                    settings.legacy_db_path,
+                )
+                con.execute("DETACH DATABASE legacy")
 
             # 회전 전환 시점 기록(읽기 서버에서도 누락 방지)
             state_con = open_state_db(settings.state_db_path)

@@ -1,40 +1,72 @@
 # Firewall Events Log Ingestor
 
-Cloudflare R2에서 Firewall Events 로그를 수집하여 SQLite 데이터베이스에 저장하고 검색할 수 있는 시스템입니다.
+Cloudflare R2에 저장된 Firewall Events 로그를 수집해 SQLite에 저장하고, FastAPI API와 간단한 웹 UI로 검색하는 프로젝트입니다.
 
-## 📋 주요 기능
+현재 기본 운영 방식은 **일별 SQLite DB 회전 모드**입니다. 수집기는 최근 로그 파일을 가져와 오늘 날짜 DB에 적재하고, 검색 서버는 최근 보관 기간 안의 일별 DB들을 attach 해서 조회합니다.
+
+## 주요 기능
 
 ### 로그 수집 (`log_ingester.py`)
-- Cloudflare R2에서 gzip 압축된 로그 파일 자동 다운로드
-- Firewall Events 로그 파싱 및 구조화된 데이터 저장
-- 중복 처리 방지 및 에러 처리
-- 최근 1시간 이내 파일만 처리
 
-### 웹 API (`api_server.py`)
-- **RayID 검색**: 특정 RayID의 상세 정보 조회
-- **IP 검색**: IP 주소 또는 IP 대역별 검색
-- **액션별 검색**: challenge, block, allow, skip 등
-- **국가별 검색**: 국가 코드별 이벤트 조회
-- **날짜 범위 검색**: 시간 범위별 로그 검색
-- **통계 조회**: 일별/액션별/국가별 통계
-- **CSV 내보내기**: 검색 결과를 CSV로 다운로드
-- **로그 정리**: 오래된 로그 자동 삭제
+- Cloudflare R2의 S3 호환 API로 로그 객체 목록 조회
+- gzip 또는 plain JSONL 로그 파일 처리
+- Cloudflare Firewall Events 필드 추출 후 `firewall_events` 테이블에 저장
+- `Action`이 `skip`, `log`인 이벤트 제외
+- 상태 DB의 `processed_files`로 이미 처리한 R2 key 중복 방지
+- 현재 코드 기준 파일명 시작 시각이 최근 1시간 이내인 `.gz` 파일만 처리
+- 보관 기간이 지난 일별 DB 파일과 오래된 처리 이력 정리
 
-### 검색 UI
-**웹 인터페이스** (`templates/index.html`): Bootstrap 기반 반응형 웹 UI
-- 카드 뷰와 테이블 뷰 지원
-- RayID, IP, Action별 검색
-- 실시간 통계 대시보드
+### 검색 API (`api_server.py`)
 
-## 🗃️ 데이터베이스 구조
+- RayID, IP, IP prefix, Action, 국가, 날짜 범위 검색
+- RayID 검색 결과 CSV 다운로드
+- 일별/action/IP/country/rule 통계 조회
+- 일별 DB 파일 정리 API
+- 레거시 단일 DB가 존재하면 일반 검색에 함께 포함
 
-### firewall_events 테이블 (메인)
+### 웹 UI (`templates/index.html`)
+
+- Bootstrap/jQuery 기반 UI
+- 운영 도메인: `https://gmarket-rayid.bgfoo.com`
+- 현재 화면에 노출된 기능은 RayID 검색과 RayID 기준 CSV 다운로드
+- IP, Action, 날짜 검색 및 관리 링크 UI는 HTML 안에 있으나 `d-none`으로 숨겨져 있음
+
+## 프로젝트 구조
+
+| 파일 | 역할 |
+| --- | --- |
+| `log_ingester.py` | R2 로그 수집, 파싱, SQLite 적재, 정리 |
+| `api_server.py` | FastAPI 검색/통계/CSV/정리 API와 UI 렌더링 |
+| `db_utils.py` | 일별 DB 경로, 상태 DB, 보관 기간 정리 유틸리티 |
+| `config.py` | `.env` 로드 및 환경변수 기본값 |
+| `templates/index.html` | 웹 검색 UI |
+| `check_db.py` | 단일 `logs.db` 확인용 스크립트 |
+| `check_indexes.py` | 단일 `logs.db` 인덱스 확인용 스크립트 |
+| `log_ingestor.service` | FastAPI 서버 systemd 서비스 예시 |
+| `docs/handover.md` | 인수인계 및 운영 상세 문서 |
+
+## 데이터베이스
+
+### 로그 DB
+
+기본값은 일별 DB 회전입니다.
+
+```text
+logs_20260428.db
+logs_20260427.db
+logs_state.db
+```
+
+단일 DB 모드로 사용하려면 `LOG_DB_ROTATE_DAILY=0`을 설정합니다.
+
+### `firewall_events` 테이블
+
 ```sql
-CREATE TABLE firewall_events (
+CREATE TABLE IF NOT EXISTS firewall_events (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     ray_id TEXT NOT NULL,
     datetime TEXT NOT NULL,
-    action TEXT,                        -- challenge, block, allow, skip
+    action TEXT,
     client_ip TEXT,
     client_country TEXT,
     client_asn INTEGER,
@@ -58,108 +90,139 @@ CREATE TABLE firewall_events (
 );
 ```
 
-### 인덱스 (성능 최적화)
-- `idx_ray_id`: RayID 검색 최적화
-- `idx_client_ip`: IP 검색 최적화
-- `idx_datetime`: 날짜 검색 최적화
-- `idx_action`: 액션별 검색 최적화
-- `idx_client_country`: 국가별 검색 최적화
+현재 수집기가 생성하는 인덱스는 다음 3개입니다.
 
-## 🚀 설치 및 실행
+```sql
+CREATE INDEX IF NOT EXISTS idx_ray_id ON firewall_events(ray_id);
+CREATE INDEX IF NOT EXISTS idx_client_ip ON firewall_events(client_ip);
+CREATE INDEX IF NOT EXISTS idx_datetime ON firewall_events(datetime);
+```
+
+Action 또는 국가 검색이 많아지면 `action`, `client_country` 인덱스 추가를 검토하세요.
+
+### 상태 DB
+
+`STATE_DB_PATH`에는 다음 테이블이 생성됩니다.
+
+- `processed_files`: 처리 완료 R2 key 저장
+- `meta`: 일별 DB 전환 시점 등 운영 메타 저장
+
+## 설치 및 실행
 
 ### 1. 의존성 설치
+
 ```bash
 pip install -r requirements.txt
 ```
 
 ### 2. 환경변수 설정
+
+`.env` 파일을 만들고 필요한 값을 설정합니다. 현재 저장소에는 `.env.example`이 없으므로 직접 생성해야 합니다.
+
 ```bash
-cp .env.example .env
-# .env 파일을 편집하여 실제 값으로 설정
+R2_ACCESS_KEY=...
+R2_SECRET_KEY=...
+R2_ENDPOINT=https://...
+R2_BUCKET=...
+R2_PREFIX=
+LOG_DB_PATH=logs.db
+LOG_DB_ROTATE_DAILY=1
+LOG_DB_RETENTION_DAYS=5
 ```
 
 ### 3. 로그 수집 실행
+
 ```bash
 python log_ingester.py
 ```
 
-### 4. 웹 서버 실행 및 접속
+cron 예시:
+
+```cron
+*/5 * * * * cd /home/ubuntu/Projects/log_ingestor && /home/ubuntu/Projects/log_ingestor/.venv/bin/python log_ingester.py >> /var/log/log_ingestor_ingest.log 2>&1
+```
+
+### 4. 검색 서버 실행
+
+개발/수동 실행:
+
 ```bash
 uvicorn api_server:app --host 0.0.0.0 --port 8000
 ```
 
-웹 브라우저에서 `http://localhost:8000`으로 접속하여 검색 UI 사용
+운영 예시는 `log_ingestor.service`를 참고합니다.
 
-## 📊 API 엔드포인트
-
-### 검색 API
-- `GET /search?rayid={rayid}`: RayID로 검색
-- `GET /search_by_ip?ip={ip}`: IP 주소로 검색
-- `GET /search_by_ip_prefix?prefix={prefix}`: IP 대역으로 검색
-- `GET /search_by_action?action={action}`: 액션별 검색
-- `GET /search_by_country?country={country}`: 국가별 검색
-- `GET /search_by_date?start={start}&end={end}`: 날짜 범위 검색
-
-### 관리 API
-- `GET /stats`: 통계 정보 조회
-- `GET /export_csv?rayid={rayid}`: CSV 내보내기
-- `GET /cleanup_old?days={days}`: 오래된 로그 삭제
-
-## 🔧 설정
-
-### 환경변수
-- `R2_ACCESS_KEY`: Cloudflare R2 액세스 키
-- `R2_SECRET_KEY`: Cloudflare R2 시크릿 키  
-- `R2_ENDPOINT`: Cloudflare R2 엔드포인트 URL
-- `R2_BUCKET`: R2 버킷 이름
-- `R2_PREFIX`: 로그 파일 경로 접두사
-- `LOG_DB_PATH`: SQLite 데이터베이스 파일 경로
-
-### Cron 설정 예시
 ```bash
-# 매 5분마다 로그 수집 실행
-*/5 * * * * cd /path/to/log_ingestor && python log_ingester.py >> /var/log/log_ingestor.log 2>&1
+gunicorn api_server:app -w 2 -k uvicorn.workers.UvicornWorker --bind 0.0.0.0:8000
 ```
 
-## 🔒 보안 개선사항
+접속:
 
-1. **환경변수 사용**: 하드코딩된 크레덴셜 제거
-2. **입력값 검증**: SQL 인젝션 방지
-3. **에러 처리**: 구체적인 예외 처리 및 로깅
-4. **접근 제한**: API 요청 제한 및 인증 (필요시 추가)
-
-## 📈 성능 최적화
-
-1. **데이터베이스 인덱스**: 주요 검색 필드에 인덱스 추가
-2. **배치 처리**: executemany를 사용한 대량 데이터 삽입
-3. **WAL 모드**: SQLite WAL 모드로 동시성 향상
-4. **페이지네이션**: 대량 결과에 대한 페이지 처리
-
-## 🏗️ 아키텍처
-
-```
-┌─────────────────┐    ┌──────────────────┐    ┌──────────────────┐
-│   Cloudflare    │    │   Log Ingestor   │    │     SQLite       │
-│   R2 Storage    ├────┤  (log_ingester)  ├────┤    Database      │
-│                 │    │                  │    │                  │
-└─────────────────┘    └──────────────────┘    └─────────┬────────┘
-                                                         │
-                       ┌──────────────────┐              │
-                       │   FastAPI        ├──────────────┘
-                       │   Web Server     │
-                       │                  │
-                       └─────────┬────────┘
-                                 │
-        ┌────────────────────────┼────────────────────────┐
-        │                                                 │
-┌───────▼────────┐                              ┌─────────▼────────┐
-│   Web UI       │                              │   API Clients    │
-│  (Bootstrap)   │                              │  (External)      │
-│                │                              │                  │
-└────────────────┘                              └──────────────────┘
+```text
+https://gmarket-rayid.bgfoo.com
+http://localhost:8000
 ```
 
-## 📝 로그 형식 예시
+## 환경변수
+
+| 변수 | 기본값 | 설명 |
+| --- | --- | --- |
+| `R2_ACCESS_KEY` | 없음 | Cloudflare R2 Access Key. 필수 |
+| `R2_SECRET_KEY` | 없음 | Cloudflare R2 Secret Key. 필수 |
+| `R2_ENDPOINT` | 코드 내 기본 endpoint | R2 S3 호환 endpoint |
+| `R2_BUCKET` | `logpush-gmarket` | R2 버킷 이름 |
+| `R2_PREFIX` | 빈 문자열 | 조회할 객체 prefix |
+| `LOG_DB_PATH` | `logs.db` | 단일 DB 경로이자 일별 DB prefix 계산 기준 |
+| `LOG_DB_ROTATE_DAILY` | `1` | `1/true/yes/y`면 일별 DB 회전 |
+| `LOG_DB_RETENTION_DAYS` | `5` | 최근 N일 DB 보관 |
+| `LOG_DB_DIR` | `LOG_DB_PATH`의 디렉토리 또는 `.` | 일별 DB 생성 위치 |
+| `LOG_DB_PREFIX` | `LOG_DB_PATH`의 파일명 stem | 일별 DB 파일 prefix |
+| `LEGACY_DB_PATH` | `LOG_DB_PATH` | 회전 전 단일 DB 경로 |
+| `STATE_DB_PATH` | `${LOG_DB_DIR}/${LOG_DB_PREFIX}_state.db` | 처리 이력/메타 DB 경로 |
+
+## API 엔드포인트
+
+| 엔드포인트 | 설명 |
+| --- | --- |
+| `GET /` | 웹 UI |
+| `GET /search?rayid={rayid}&limit=50&offset=0` | RayID 검색 |
+| `GET /search_by_ip?ip={ip}` | IP 주소 검색 |
+| `GET /search_by_ip_prefix?prefix={prefix}` | IP prefix 검색 |
+| `GET /search_by_action?action={action}&limit=50` | Action 검색 |
+| `GET /search_by_country?country={country}&limit=50` | 국가 코드 검색 |
+| `GET /search_by_date?start={start}&end={end}&limit=100` | 날짜 범위 검색 |
+| `GET /export_csv?rayid={rayid}` | RayID 검색 결과 CSV 다운로드 |
+| `GET /stats` | 통계 조회 |
+| `GET /cleanup_old?days={days}` | 일별 DB 파일 정리 |
+
+## 운영 점검
+
+수집 로그:
+
+```bash
+tail -f /var/log/log_ingestor_ingest.log
+```
+
+일별 DB 확인:
+
+```bash
+sqlite3 logs_YYYYMMDD.db "SELECT COUNT(*) FROM firewall_events;"
+sqlite3 logs_YYYYMMDD.db "PRAGMA index_list(firewall_events);"
+sqlite3 logs_state.db "SELECT COUNT(*) FROM processed_files;"
+```
+
+API 확인:
+
+```bash
+curl "https://gmarket-rayid.bgfoo.com/stats"
+curl "https://gmarket-rayid.bgfoo.com/search?rayid=<RayID>"
+curl "http://localhost:8000/stats"
+curl "http://localhost:8000/search?rayid=<RayID>"
+```
+
+주의: `check_db.py`와 `check_indexes.py`는 기본적으로 단일 `logs.db`만 확인합니다. 일별 DB 모드에서는 대상 DB 파일을 직접 지정하는 편이 정확합니다.
+
+## 로그 형식 예시
 
 ```json
 {
@@ -181,22 +244,35 @@ uvicorn api_server:app --host 0.0.0.0 --port 8000
 }
 ```
 
-## 🚨 문제 해결
+## 문제 해결
 
-### 일반적인 문제
-1. **R2 연결 실패**: 크레덴셜 및 엔드포인트 확인
-2. **데이터베이스 권한**: 쓰기 권한 확인
-3. **메모리 부족**: 대량 파일 처리 시 배치 크기 조정
+### R2 연결 실패
 
-### 로그 확인
-```bash
-# 로그 수집 상태 확인
-tail -f /var/log/log_ingestor.log
+- `R2_ACCESS_KEY`, `R2_SECRET_KEY`가 설정되어 있는지 확인
+- `R2_ENDPOINT`, `R2_BUCKET`, `R2_PREFIX` 확인
+- R2 key에 bucket list/get 권한이 있는지 확인
+- 운영 서버에서 R2 endpoint로 네트워크 접근 가능한지 확인
 
-# 데이터베이스 상태 확인
-sqlite3 logs.db "SELECT COUNT(*) FROM firewall_events;"
-```
+### 데이터가 쌓이지 않음
 
-## 📄 라이선스
+- R2 객체 파일명이 `YYYYMMDDTHHMMSSZ_...` 형식인지 확인
+- 최근 1시간 이내 파일인지 확인
+- key에 `test` 문자열이 포함되어 있지 않은지 확인
+- 파일이 `.gz`로 끝나는지 확인
+- 로그 라인에 `RayID`가 있는지 확인
+- `Action`이 `skip` 또는 `log`라서 제외된 것은 아닌지 확인
+- 상태 DB의 `processed_files`에 이미 처리 완료로 기록된 것은 아닌지 확인
+
+### 검색이 느림
+
+- 조회 대상 일별 DB 개수와 크기 확인
+- 레거시 단일 DB가 같이 조회되고 있는지 확인
+- 자주 쓰는 조건에 맞는 추가 인덱스 검토
+
+## 추가 문서
+
+운영 인수인계용 상세 문서는 [`docs/handover.md`](docs/handover.md)를 참고하세요.
+
+## 라이선스
 
 MIT License

@@ -1,0 +1,132 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="820" viewBox="0 0 1280 820" role="img" aria-labelledby="title desc">
+  <title id="title">log_ingestor 시스템 구성도</title>
+  <desc id="desc">Cloudflare R2에서 로그를 수집해 SQLite 일별 DB와 상태 DB에 저장하고, FastAPI 검색 서버와 웹 UI/API 클라이언트로 조회하는 구조</desc>
+  <defs>
+    <style>
+      .bg { fill: #f7f9fc; }
+      .zone { fill: #ffffff; stroke: #ccd6e3; stroke-width: 2; }
+      .zone-title { font: 700 20px Arial, sans-serif; fill: #253041; }
+      .box { fill: #ffffff; stroke: #6c7f99; stroke-width: 2; rx: 12; }
+      .box-blue { fill: #eaf3ff; stroke: #2d6cdf; }
+      .box-green { fill: #eaf8ef; stroke: #279653; }
+      .box-orange { fill: #fff3e6; stroke: #d97706; }
+      .box-purple { fill: #f3efff; stroke: #7c3aed; }
+      .box-gray { fill: #f1f5f9; stroke: #64748b; }
+      .title { font: 700 19px Arial, sans-serif; fill: #1f2937; }
+      .text { font: 15px Arial, sans-serif; fill: #334155; }
+      .small { font: 13px Arial, sans-serif; fill: #475569; }
+      .tiny { font: 12px Arial, sans-serif; fill: #64748b; }
+      .mono { font: 13px "Courier New", monospace; fill: #334155; }
+      .arrow { stroke: #344256; stroke-width: 2.5; fill: none; marker-end: url(#arrowhead); }
+      .arrow-dashed { stroke: #64748b; stroke-width: 2.2; fill: none; stroke-dasharray: 8 6; marker-end: url(#arrowhead-gray); }
+      .label { font: 13px Arial, sans-serif; fill: #1f2937; }
+      .badge { fill: #ffffff; stroke: #cbd5e1; stroke-width: 1.5; rx: 10; }
+    </style>
+    <marker id="arrowhead" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto">
+      <path d="M0,0 L10,4 L0,8 Z" fill="#344256"/>
+    </marker>
+    <marker id="arrowhead-gray" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto">
+      <path d="M0,0 L10,4 L0,8 Z" fill="#64748b"/>
+    </marker>
+  </defs>
+
+  <rect class="bg" x="0" y="0" width="1280" height="820"/>
+
+  <text x="56" y="58" style="font: 800 30px Arial, sans-serif; fill: #111827;">log_ingestor 시스템 구성도</text>
+  <text x="56" y="86" class="text">Cloudflare Firewall Events 로그 수집, SQLite 저장, FastAPI 검색/API 제공 흐름</text>
+
+  <rect class="zone" x="44" y="124" width="356" height="594" rx="18"/>
+  <text x="70" y="160" class="zone-title">외부 로그 원천</text>
+
+  <rect class="zone" x="462" y="124" width="356" height="594" rx="18"/>
+  <text x="488" y="160" class="zone-title">수집 및 저장</text>
+
+  <rect class="zone" x="880" y="124" width="356" height="594" rx="18"/>
+  <text x="906" y="160" class="zone-title">조회 및 운영</text>
+
+  <rect class="box box-blue" x="84" y="214" width="276" height="154" rx="14"/>
+  <text x="112" y="250" class="title">Cloudflare R2</text>
+  <text x="112" y="282" class="text">Firewall Events 로그 저장소</text>
+  <text x="112" y="310" class="mono">R2_BUCKET / R2_PREFIX</text>
+  <text x="112" y="338" class="small">객체 파일명: YYYYMMDDTHHMMSSZ_...</text>
+
+  <rect class="box box-gray" x="84" y="438" width="276" height="130" rx="14"/>
+  <text x="112" y="474" class="title">운영 스케줄러</text>
+  <text x="112" y="506" class="text">cron 또는 수동 실행</text>
+  <text x="112" y="534" class="mono">python log_ingester.py</text>
+
+  <rect class="box box-orange" x="502" y="200" width="276" height="192" rx="14"/>
+  <text x="530" y="236" class="title">log_ingester.py</text>
+  <text x="530" y="268" class="text">R2 목록 조회 및 다운로드</text>
+  <text x="530" y="296" class="text">gzip/JSONL 파싱</text>
+  <text x="530" y="324" class="text">skip/log Action 제외</text>
+  <text x="530" y="352" class="small">최근 1시간 이내 .gz 파일 처리</text>
+
+  <rect class="box box-green" x="502" y="454" width="276" height="164" rx="14"/>
+  <text x="530" y="490" class="title">SQLite 로그 DB</text>
+  <text x="530" y="522" class="text">일별 회전 DB 기본</text>
+  <text x="530" y="550" class="mono">logs_YYYYMMDD.db</text>
+  <text x="530" y="578" class="small">firewall_events</text>
+
+  <rect class="box box-purple" x="502" y="642" width="276" height="84" rx="14"/>
+  <text x="530" y="676" class="title">상태 DB</text>
+  <text x="530" y="704" class="mono">logs_state.db</text>
+  <text x="656" y="704" class="small">processed_files / meta</text>
+
+  <rect class="box box-orange" x="920" y="192" width="276" height="168" rx="14"/>
+  <text x="948" y="228" class="title">api_server.py</text>
+  <text x="948" y="260" class="text">FastAPI 검색 서버</text>
+  <text x="948" y="288" class="small">최근 DB attach 후 UNION ALL 조회</text>
+  <text x="948" y="316" class="small">레거시 DB 일반 검색 포함</text>
+
+  <rect class="box box-blue" x="920" y="426" width="276" height="118" rx="14"/>
+  <text x="948" y="462" class="title">웹 UI</text>
+  <text x="948" y="492" class="text">gmarket-rayid.bgfoo.com</text>
+  <text x="948" y="518" class="small">templates/index.html</text>
+  <text x="948" y="538" class="small">RayID 검색, CSV 다운로드</text>
+
+  <rect class="box box-gray" x="920" y="586" width="276" height="126" rx="14"/>
+  <text x="948" y="622" class="title">API 클라이언트 / 운영자</text>
+  <text x="948" y="652" class="text">https://gmarket-rayid.bgfoo.com</text>
+  <text x="948" y="678" class="small">/search, /stats, /export_csv</text>
+  <text x="948" y="700" class="small">/cleanup_old</text>
+
+  <path class="arrow" d="M360 292 C418 292 438 292 500 292"/>
+  <rect class="badge" x="382" y="260" width="96" height="30" rx="10"/>
+  <text x="398" y="280" class="label">get_object</text>
+
+  <path class="arrow" d="M222 438 C222 396 432 250 500 250"/>
+  <rect class="badge" x="268" y="348" width="112" height="30" rx="10"/>
+  <text x="284" y="368" class="label">주기 실행</text>
+
+  <path class="arrow" d="M640 392 L640 452"/>
+  <rect class="badge" x="660" y="411" width="84" height="30" rx="10"/>
+  <text x="676" y="431" class="label">INSERT</text>
+
+  <path class="arrow" d="M610 392 C560 470 558 574 610 640"/>
+  <rect class="badge" x="510" y="508" width="110" height="30" rx="10"/>
+  <text x="524" y="528" class="label">처리 key 기록</text>
+
+  <path class="arrow" d="M778 536 C842 536 858 276 918 276"/>
+  <rect class="badge" x="810" y="378" width="88" height="30" rx="10"/>
+  <text x="826" y="398" class="label">read only</text>
+
+  <path class="arrow-dashed" d="M778 684 C850 684 858 334 918 326"/>
+  <rect class="badge" x="804" y="566" width="98" height="30" rx="10"/>
+  <text x="818" y="586" class="label">메타 조회</text>
+
+  <path class="arrow" d="M1058 360 L1058 424"/>
+  <rect class="badge" x="1078" y="380" width="88" height="30" rx="10"/>
+  <text x="1092" y="400" class="label">HTML</text>
+
+  <path class="arrow" d="M1058 544 L1058 584"/>
+  <rect class="badge" x="1078" y="553" width="86" height="30" rx="10"/>
+  <text x="1094" y="573" class="label">HTTP</text>
+
+  <path class="arrow-dashed" d="M640 618 L640 640"/>
+  <rect class="badge" x="660" y="622" width="94" height="30" rx="10"/>
+  <text x="676" y="642" class="label">정리 기준</text>
+
+  <rect x="74" y="746" width="1132" height="44" rx="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+  <text x="100" y="774" class="small">보관 정책: LOG_DB_RETENTION_DAYS 기준으로 오래된 일별 DB와 processed_files 정리. LOG_DB_ROTATE_DAILY=0이면 단일 DB 모드.</text>
+</svg>

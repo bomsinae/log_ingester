@@ -139,7 +139,7 @@ def parse_file_start_utc(filename):
 def get_recent_keys():
     """최근 1시간 이내의 로그 파일 키 반환"""
     now = datetime.now(UTC)
-    threshold = now - timedelta(hours=3)
+    threshold = now - timedelta(hours=1)
 
     try:
         for key in list_r2_objects():

@@ -59,8 +59,8 @@
   <text x="530" y="236" class="title">log_ingester.py</text>
   <text x="530" y="268" class="text">R2 목록 조회 및 다운로드</text>
   <text x="530" y="296" class="text">gzip/JSONL 파싱</text>
-  <text x="530" y="324" class="text">skip/log Action 제외</text>
-  <text x="530" y="352" class="small">최근 1시간 이내 .gz 파일 처리</text>
+  <text x="530" y="324" class="text">skip/log/block Action 제외</text>
+  <text x="530" y="352" class="small">최근 12시간 이내 .gz 파일 처리</text>
 
   <rect class="box box-green" x="502" y="454" width="276" height="164" rx="14"/>
   <text x="530" y="490" class="title">SQLite 로그 DB</text>

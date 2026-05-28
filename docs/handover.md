@@ -18,7 +18,7 @@ Cloudflare R2
   -> templates/index.html 또는 API 클라이언트
 ```
 
-주요 사용 목적은 RayID, IP, Action, 국가, 날짜 범위 기준으로 Cloudflare Firewall 이벤트를 빠르게 검색하고 CSV로 내보내는 것이다.
+주요 사용 목적은 RayID, IP, Action, 국가, 날짜 범위 기준으로 Cloudflare Firewall 이벤트를 빠르게 검색하고 CSV로 내보내는 것이다. 현재 웹 UI에는 RayID 검색과 RayID 기준 CSV 다운로드만 노출되어 있고, 나머지 검색 기능은 API로 제공된다.
 
 ## 2. 주요 파일
 
@@ -69,7 +69,7 @@ pip install -r requirements.txt
 python log_ingester.py
 ```
 
-현재 `get_recent_keys()`는 파일명 시작 시각을 기준으로 최근 1시간 이내의 `.gz` 객체만 처리한다. `test`가 포함된 key는 건너뛴다. 이미 처리한 key는 상태 DB의 `processed_files` 테이블로 중복 적재를 방지한다.
+현재 `get_recent_keys()`는 파일명 시작 시각을 기준으로 최근 12시간 이내의 객체를 후보로 삼고, `run()` 단계에서 `.gz` 객체만 처리한다. `test`가 포함된 key는 건너뛴다. 이미 처리한 key는 상태 DB의 `processed_files` 테이블로 중복 적재를 방지한다.
 
 주기 실행은 cron 또는 별도 scheduler로 구성한다.
 
@@ -111,7 +111,7 @@ logs_state.db
 
 ```sql
 CREATE TABLE IF NOT EXISTS firewall_events (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    id INTEGER PRIMARY KEY,
     ray_id TEXT NOT NULL,
     datetime TEXT NOT NULL,
     action TEXT,
@@ -124,16 +124,10 @@ CREATE TABLE IF NOT EXISTS firewall_events (
     client_request_path TEXT,
     client_request_query TEXT,
     client_request_user_agent TEXT,
-    client_referer_host TEXT,
-    client_referer_path TEXT,
-    client_referer_query TEXT,
     edge_response_status INTEGER,
     origin_response_status INTEGER,
     rule_id TEXT,
     description TEXT,
-    source TEXT,
-    kind TEXT,
-    edge_colo_code TEXT,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 ```
@@ -142,11 +136,9 @@ CREATE TABLE IF NOT EXISTS firewall_events (
 
 ```sql
 CREATE INDEX IF NOT EXISTS idx_ray_id ON firewall_events(ray_id);
-CREATE INDEX IF NOT EXISTS idx_client_ip ON firewall_events(client_ip);
-CREATE INDEX IF NOT EXISTS idx_datetime ON firewall_events(datetime);
 ```
 
-주의: README에는 `idx_action`, `idx_client_country`도 언급되어 있지만 현재 코드에서는 생성하지 않는다. action/country 조회가 느리면 인덱스 추가를 검토한다.
+쓰기 성능을 위해 `idx_client_ip`, `idx_datetime`은 존재하면 제거한다. IP/date/action/country 조회를 운영 UI에 노출하거나 자주 쓰게 되면 실제 조회 패턴에 맞춰 인덱스 추가를 검토한다.
 
 ### 상태 DB
 
@@ -172,9 +164,9 @@ CREATE TABLE IF NOT EXISTS meta (
 2. R2 credential이 없으면 즉시 실패한다.
 3. `list_objects_v2` paginator로 `R2_BUCKET`/`R2_PREFIX` 아래 객체를 훑는다.
 4. 객체 파일명 앞부분의 `YYYYMMDDTHHMMSSZ`를 파싱한다.
-5. 최근 1시간 이내이며 `.gz`이고 아직 처리하지 않은 key만 다운로드한다.
+5. 최근 12시간 이내이며 `.gz`이고 아직 처리하지 않은 key만 다운로드한다.
 6. gzip이면 압축 해제하고, 각 라인을 JSON으로 파싱한다.
-7. `Action`이 `skip` 또는 `log`이면 저장하지 않는다.
+7. `Action`이 `skip`, `log`, `block`이면 저장하지 않는다.
 8. `RayID`가 있는 이벤트만 `firewall_events`에 batch insert한다.
 9. DB commit 이후 `processed_files`에 key를 기록한다.
 10. 수집 종료 후 `LOG_DB_RETENTION_DAYS` 기준으로 오래된 일별 DB 파일과 오래된 processed key를 정리한다.
@@ -272,11 +264,11 @@ curl "http://localhost:8000/search?rayid=<RayID>"
 확인 항목:
 
 - R2 객체 파일명이 `YYYYMMDDTHHMMSSZ_...` 형식을 따르는지
-- 현재 시각 기준 최근 1시간 이내 객체가 있는지
+- 현재 UTC 시각 기준 최근 12시간 이내 객체가 있는지
 - key에 `test` 문자열이 들어가 필터링된 것은 아닌지
 - 파일 확장자가 `.gz`인지
 - 로그 라인에 `RayID`가 있는지
-- `Action`이 `skip` 또는 `log`라서 의도적으로 제외된 것은 아닌지
+- `Action`이 `skip`, `log`, `block`이라서 의도적으로 제외된 것은 아닌지
 - 상태 DB `processed_files`에 이미 key가 기록되어 있지 않은지
 
 ### 검색 결과가 느림
@@ -284,7 +276,7 @@ curl "http://localhost:8000/search?rayid=<RayID>"
 확인 항목:
 
 - 조회 대상 일별 DB 개수와 각 DB 크기
-- `ray_id`, `client_ip`, `datetime` 외 검색 조건의 인덱스 부재
+- 현재 기본 인덱스가 `ray_id`뿐인 점
 - 레거시 DB가 크면 일반 검색에서 같이 붙어 느릴 수 있음
 - `/stats`의 rule 집계는 각 DB에서 최근 200,000건 샘플 기반으로 계산됨
 
@@ -295,24 +287,3 @@ curl "http://localhost:8000/search?rayid=<RayID>"
 회전 모드에서 `LEGACY_DB_PATH`가 존재하면 `migration_started_at_utc`가 상태 DB에 기록된다. 그 시점으로부터 보관일수가 지나면 수집기 정리 로직 또는 `/cleanup_old` 호출에서 레거시 DB 파일을 삭제할 수 있다.
 
 운영에서 레거시 DB 보존이 필요하면 `LEGACY_DB_PATH`와 `LOG_DB_RETENTION_DAYS` 설정을 신중히 확인한다.
-
-## 9. 현재 코드상 주의점
-
-- `log_ingester.py`가 모듈 import 시점에 DB 연결과 R2 연결 테스트를 수행한다. 테스트 작성이나 함수 단위 재사용 시 부작용이 크다.
-- 최근 처리 범위가 현재 코드 기준 1시간이다. Git 상태상 `log_ingester.py`에는 기존 3시간에서 1시간으로 바뀐 미커밋 변경이 있다.
-- `process_log_file()`은 한 파일의 이벤트를 메모리에 모은 뒤 한 번에 insert한다. 파일이 매우 커지면 메모리 사용량이 증가할 수 있다.
-- `mark_processed()`는 파일 처리 commit 이후에 실행된다. 이 순서는 중복 방지 측면에서 적절하지만, 상태 DB 기록 직전에 프로세스가 죽으면 다음 실행에서 같은 파일을 재처리할 수 있다.
-- 테이블에는 `ray_id` unique 제약이 없다. 같은 파일이나 같은 이벤트가 재처리되면 중복 row가 생길 수 있다.
-- `/cleanup_old`는 인증 없이 호출 가능하다. 외부 노출 환경이면 접근 제어가 필요하다.
-- 웹 UI에서 API 응답값을 HTML 문자열로 직접 삽입한다. 내부 도구라면 위험이 낮지만, 외부 입력이 섞이는 환경에서는 XSS 방어가 필요하다.
-- `api_server.py`의 `_open_attached_connection()`에서 메모리 DB에 `PRAGMA journal_mode=WAL`을 설정하지만, 실제 attached DB 읽기에는 큰 의미가 없다.
-
-## 10. 추천 개선 과제
-
-1. 수집기를 import-safe 구조로 리팩터링한다. DB/R2 연결은 `run()` 내부 또는 명시적 factory에서 만들도록 분리한다.
-2. 중복 적재 방지를 위해 `(ray_id, datetime, rule_id)` 등 운영 데이터 특성에 맞는 unique index 또는 dedupe 전략을 검토한다.
-3. action/country 검색이 자주 쓰이면 `idx_action`, `idx_client_country`를 실제 생성한다.
-4. `/cleanup_old` 같은 관리 API에 인증 또는 네트워크 접근 제한을 추가한다.
-5. `check_db.py`, `check_indexes.py`가 일별 DB와 상태 DB 경로를 인자로 받도록 개선한다.
-6. 대형 로그 파일 대응을 위해 `process_log_file()` insert를 일정 batch 크기로 나눠 commit하도록 개선한다.
-7. 기본 운영 절차에 smoke test를 추가한다: 수집 실행, 최신 DB count 증가 확인, `/stats`, `/search` 확인.

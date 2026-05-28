@@ -9,6 +9,7 @@ from datetime import datetime, timedelta, UTC
 from typing import Optional, List
 import logging
 import os
+from pathlib import Path
 
 from config import (
     LEGACY_DB_PATH,
@@ -58,16 +59,10 @@ BASE_COLUMNS = [
     "client_request_path",
     "client_request_query",
     "client_request_user_agent",
-    "client_referer_host",
-    "client_referer_path",
-    "client_referer_query",
     "edge_response_status",
     "origin_response_status",
     "rule_id",
     "description",
-    "source",
-    "kind",
-    "edge_colo_code",
 ]
 
 
@@ -90,12 +85,45 @@ def _normalize_iso_utc(ts: str) -> str:
     return s
 
 
-def _open_attached_connection(include_legacy: bool = True) -> tuple[sqlite3.Connection, list[str]]:
-    """최근 DB들을 ATTACH 한 읽기용 연결과, ATTACH된 alias 목록을 반환."""
+def _readonly_db_uri(path: str) -> str:
+    return Path(path).resolve().as_uri() + "?mode=ro"
+
+
+def _attach_readonly_db(con: sqlite3.Connection, path: str, alias: str) -> bool:
     try:
-        con = sqlite3.connect(":memory:", check_same_thread=False)
+        con.execute(f"ATTACH DATABASE ? AS {alias}", (_readonly_db_uri(path),))
+        table_exists = con.execute(
+            f"""
+            SELECT 1
+            FROM {alias}.sqlite_master
+            WHERE type = 'table' AND name = 'firewall_events'
+            LIMIT 1
+            """
+        ).fetchone() is not None
+
+        if not table_exists:
+            logger.warning("firewall_events 테이블이 없어 조회 대상에서 제외합니다: %s", path)
+            con.execute(f"DETACH DATABASE {alias}")
+            return False
+
+        return True
+    except sqlite3.OperationalError as e:
+        logger.warning("DB attach 실패로 조회 대상에서 제외합니다: %s (%s)", path, e)
+        return False
+
+
+def _open_attached_connection(include_legacy: bool = True) -> tuple[sqlite3.Connection, list[str]]:
+    """최근 DB들을 읽기 전용으로 ATTACH 한 연결과 alias 목록을 반환."""
+    try:
+        con = sqlite3.connect(
+            ":memory:",
+            check_same_thread=False,
+            timeout=1.0,
+            uri=True,
+        )
         con.row_factory = sqlite3.Row
-        con.execute("PRAGMA journal_mode=WAL;")
+        con.execute("PRAGMA busy_timeout=1000;")
+        con.execute("PRAGMA query_only=ON;")
 
         now_utc = datetime.now(UTC)
         aliases: list[str] = []
@@ -104,37 +132,21 @@ def _open_attached_connection(include_legacy: bool = True) -> tuple[sqlite3.Conn
             paths = list_existing_recent_db_paths(settings, now_utc)
             for idx, path in enumerate(paths):
                 alias = f"d{idx}"
-                con.execute(f"ATTACH DATABASE ? AS {alias}", (path,))
-                aliases.append(alias)
+                if _attach_readonly_db(con, path, alias):
+                    aliases.append(alias)
         else:
             # 단일 DB 모드
             path = LOG_DB_PATH
             os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-            con.execute("ATTACH DATABASE ? AS d0", (path,))
-            aliases.append("d0")
+            if _attach_readonly_db(con, path, "d0"):
+                aliases.append("d0")
 
         # 레거시 DB가 존재하면 함께 조회(기본: 포함). 통계 같은 무거운 집계는 제외 가능.
         if include_legacy and settings.rotate_daily and os.path.exists(settings.legacy_db_path):
-            con.execute("ATTACH DATABASE ? AS legacy",
-                        (settings.legacy_db_path,))
-
-            legacy_table_exists = con.execute(
-                """
-                SELECT 1
-                FROM legacy.sqlite_master
-                WHERE type = 'table' AND name = 'firewall_events'
-                LIMIT 1
-                """
-            ).fetchone() is not None
-
-            if legacy_table_exists:
+            legacy_paths = {str(Path(p).resolve()) for p in paths} if settings.rotate_daily else set()
+            legacy_path = str(Path(settings.legacy_db_path).resolve())
+            if legacy_path not in legacy_paths and _attach_readonly_db(con, settings.legacy_db_path, "legacy"):
                 aliases.append("legacy")
-            else:
-                logger.warning(
-                    "legacy DB에 firewall_events 테이블이 없어 조회 대상에서 제외합니다: %s",
-                    settings.legacy_db_path,
-                )
-                con.execute("DETACH DATABASE legacy")
 
             # 회전 전환 시점 기록(읽기 서버에서도 누락 방지)
             state_con = open_state_db(settings.state_db_path)
@@ -443,9 +455,7 @@ async def export_csv(rayid: str):
             "ray_id", "datetime", "action", "client_ip", "client_country", "client_asn",
             "client_asn_description", "client_request_host", "client_request_method",
             "client_request_path", "client_request_query", "client_request_user_agent",
-            "client_referer_host", "client_referer_path", "client_referer_query",
-            "edge_response_status", "origin_response_status", "rule_id", "description",
-            "source", "kind", "edge_colo_code"
+            "edge_response_status", "origin_response_status", "rule_id", "description"
         ])
 
         # 데이터 작성

@@ -316,16 +316,7 @@
                   </div>
                 </div>
                 ` : ''}
-                
-                <!-- Referer 정보 -->
-                ${row.client_referer_host ? `
-                <div class="row mb-3">
-                  <div class="col-12">
-                    <strong>🔗 Referer:</strong><br>
-                    <small class="text-muted text-break">${row.client_referer_host}${row.client_referer_path || ''}</small>
-                  </div>
-                </div>
-                ` : ''}
+
                 
                 <!-- 상태 코드 -->
                 <div class="row mb-3">
@@ -350,15 +341,6 @@
                 </div>
                 ` : ''}
                 
-              </div>
-              <div class="card-footer bg-light">
-                <div class="d-flex justify-content-between align-items-center">
-                  <div>
-                    <span class="badge bg-secondary me-1">${row.source || ''}</span>
-                    <span class="badge bg-dark me-1">${row.kind || ''}</span>
-                  </div>
-                  <span class="badge bg-success">${row.edge_colo_code || ''}</span>
-                </div>
               </div>
             </div>
           </div>

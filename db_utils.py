@@ -94,6 +94,10 @@ def open_state_db(path: str) -> sqlite3.Connection:
     _ensure_dir(path)
     con = sqlite3.connect(path)
     con.execute("PRAGMA journal_mode=WAL;")
+    con.execute("PRAGMA synchronous=NORMAL;")
+    con.execute("PRAGMA temp_store=MEMORY;")
+    con.execute("PRAGMA wal_autocheckpoint=4096;")
+    con.execute("PRAGMA busy_timeout=60000;")
     con.execute(
         """
         CREATE TABLE IF NOT EXISTS processed_files (

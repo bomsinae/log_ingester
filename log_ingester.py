@@ -20,6 +20,7 @@ from config import (
 import os
 from datetime import datetime, timedelta, UTC
 import logging
+from time import perf_counter
 
 from db_utils import (
     DbSettings,
@@ -35,6 +36,28 @@ from db_utils import (
 logging.basicConfig(level=logging.INFO,
                     format='%(asctime)s - %(levelname)s - %(message)s')
 logger = logging.getLogger(__name__)
+
+INSERT_SQL = """
+    INSERT INTO firewall_events (
+        ray_id, datetime, action, client_ip, client_country, client_asn,
+        client_asn_description, client_request_host, client_request_method,
+        client_request_path, client_request_query, client_request_user_agent,
+        edge_response_status, origin_response_status, rule_id, description
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+"""
+
+
+def tune_ingest_db(con: sqlite3.Connection) -> None:
+    con.execute("PRAGMA journal_mode=WAL;")
+    con.execute("PRAGMA synchronous=NORMAL;")
+    con.execute("PRAGMA temp_store=MEMORY;")
+    con.execute("PRAGMA cache_size=-262144;")
+    con.execute("PRAGMA mmap_size=268435456;")
+    # 262144 pages is about 1 GiB with the current 4 KiB page size.
+    # This keeps checkpoint work from running on every large log-file commit.
+    con.execute("PRAGMA wal_autocheckpoint=262144;")
+    con.execute("PRAGMA busy_timeout=60000;")
+
 
 settings = DbSettings(
     rotate_daily=LOG_DB_ROTATE_DAILY,
@@ -57,7 +80,7 @@ os.makedirs(os.path.dirname(db_path) or ".", exist_ok=True)
 
 # 데이터 저장용 DB 연결 (오늘 DB 또는 단일 DB)
 con = sqlite3.connect(db_path)
-con.execute("PRAGMA journal_mode=WAL;")
+tune_ingest_db(con)
 cur = con.cursor()
 
 # 상태 DB 연결 (processed_files/meta)
@@ -67,7 +90,7 @@ state_cur = state_con.cursor()
 # Firewall Events 테이블 생성 (새로운 구조)
 cur.execute("""
 CREATE TABLE IF NOT EXISTS firewall_events (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    id INTEGER PRIMARY KEY,
     ray_id TEXT NOT NULL,
     datetime TEXT NOT NULL,
     action TEXT,
@@ -80,26 +103,18 @@ CREATE TABLE IF NOT EXISTS firewall_events (
     client_request_path TEXT,
     client_request_query TEXT,
     client_request_user_agent TEXT,
-    client_referer_host TEXT,
-    client_referer_path TEXT,
-    client_referer_query TEXT,
     edge_response_status INTEGER,
     origin_response_status INTEGER,
     rule_id TEXT,
     description TEXT,
-    source TEXT,
-    kind TEXT,
-    edge_colo_code TEXT,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 )
 """)
 
-# 인덱스 생성 (필수 인덱스 + 성능 최적화)
+# RayID 검색만 최적화한다. IP/date 인덱스는 ingest 쓰기 비용이 커서 제거한다.
 cur.execute("CREATE INDEX IF NOT EXISTS idx_ray_id ON firewall_events(ray_id)")
-cur.execute(
-    "CREATE INDEX IF NOT EXISTS idx_client_ip ON firewall_events(client_ip)")
-cur.execute(
-    "CREATE INDEX IF NOT EXISTS idx_datetime ON firewall_events(datetime)")
+cur.execute("DROP INDEX IF EXISTS idx_client_ip")
+cur.execute("DROP INDEX IF EXISTS idx_datetime")
 con.commit()
 
 # R2 연결
@@ -139,7 +154,7 @@ def parse_file_start_utc(filename):
 def get_recent_keys():
     """최근 1시간 이내의 로그 파일 키 반환"""
     now = datetime.now(UTC)
-    threshold = now - timedelta(hours=1)
+    threshold = now - timedelta(hours=12)
 
     try:
         for key in list_r2_objects():
@@ -194,7 +209,7 @@ def extract_firewall_data(log_entry):
         action = log_entry.get('Action', '')
 
         # skip과 log action은 제외
-        if action.lower() in ['skip', 'log']:
+        if action.lower() in ['skip', 'log', 'block']:
             return None
 
         return {
@@ -210,16 +225,10 @@ def extract_firewall_data(log_entry):
             'client_request_path': log_entry.get('ClientRequestPath', ''),
             'client_request_query': log_entry.get('ClientRequestQuery', ''),
             'client_request_user_agent': log_entry.get('ClientRequestUserAgent', ''),
-            'client_referer_host': log_entry.get('ClientRefererHost', ''),
-            'client_referer_path': log_entry.get('ClientRefererPath', ''),
-            'client_referer_query': log_entry.get('ClientRefererQuery', ''),
             'edge_response_status': log_entry.get('EdgeResponseStatus'),
             'origin_response_status': log_entry.get('OriginResponseStatus'),
             'rule_id': log_entry.get('RuleID', ''),
-            'description': log_entry.get('Description', ''),
-            'source': log_entry.get('Source', ''),
-            'kind': log_entry.get('Kind', ''),
-            'edge_colo_code': log_entry.get('EdgeColoCode', '')
+            'description': log_entry.get('Description', '')
         }
     except Exception as e:
         logger.error(f"데이터 추출 실패: {e}")
@@ -229,11 +238,13 @@ def extract_firewall_data(log_entry):
 def process_log_file(key):
     """로그 파일 처리 - Firewall Events 로그"""
     logger.info(f"Processing: {key}")
+    started_at = perf_counter()
 
     try:
         # R2에서 파일 다운로드
         obj = s3.get_object(Bucket=R2_BUCKET, Key=key)
         raw_data = obj['Body'].read()
+        downloaded_at = perf_counter()
 
         # gzip 압축 해제
         if is_gzip(raw_data):
@@ -282,16 +293,10 @@ def process_log_file(key):
                         firewall_data['client_request_path'],
                         firewall_data['client_request_query'],
                         firewall_data['client_request_user_agent'],
-                        firewall_data['client_referer_host'],
-                        firewall_data['client_referer_path'],
-                        firewall_data['client_referer_query'],
                         firewall_data['edge_response_status'],
                         firewall_data['origin_response_status'],
                         firewall_data['rule_id'],
-                        firewall_data['description'],
-                        firewall_data['source'],
-                        firewall_data['kind'],
-                        firewall_data['edge_colo_code']
+                        firewall_data['description']
                     ))
 
             except json.JSONDecodeError as e:
@@ -301,27 +306,31 @@ def process_log_file(key):
                 logger.warning(f"라인 처리 실패 (라인 {line_count}): {e}")
                 continue
 
+        parsed_at = perf_counter()
+
         # 데이터베이스에 저장
         if firewall_entries:
-            cur.executemany("""
-                INSERT INTO firewall_events (
-                    ray_id, datetime, action, client_ip, client_country, client_asn,
-                    client_asn_description, client_request_host, client_request_method,
-                    client_request_path, client_request_query, client_request_user_agent,
-                    client_referer_host, client_referer_path, client_referer_query,
-                    edge_response_status, origin_response_status, rule_id, description,
-                    source, kind, edge_colo_code
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """, firewall_entries)
+            cur.executemany(INSERT_SQL, firewall_entries)
 
             logger.info(f"Firewall events 저장: {len(firewall_entries)}건")
 
+        inserted_at = perf_counter()
         con.commit()
+        committed_at = perf_counter()
+
         # 처리 완료 표시 (성공 커밋 이후에만 기록)
         if not is_processed(key):
             mark_processed(key)
+        marked_at = perf_counter()
         logger.info(
-            f"파일 처리 완료: {key}, 총 {line_count}라인, {len(firewall_entries)}건 저장, {filtered_count}건 필터링됨 (skip/log 제외)")
+            f"파일 처리 완료: {key}, 총 {line_count}라인, {len(firewall_entries)}건 저장, "
+            f"{filtered_count}건 필터링됨 (skip/log 제외), "
+            f"download={downloaded_at - started_at:.2f}s, "
+            f"parse={parsed_at - downloaded_at:.2f}s, "
+            f"insert={inserted_at - parsed_at:.2f}s, "
+            f"commit={committed_at - inserted_at:.2f}s, "
+            f"state={marked_at - committed_at:.2f}s, "
+            f"total={marked_at - started_at:.2f}s")
 
     except Exception as e:
         logger.error(f"파일 처리 실패: {key}, 오류: {e}")
